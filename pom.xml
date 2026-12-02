@@ -1,0 +1,363 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+        Port of the Endeavour eds-messaging-api to Java 21 / Tomcat 11 (Jakarta EE) / Casdoor.
+
+        The Endeavour back-end libraries (eds-messaging-core, common core, configmanager, utility)
+        are used unchanged. Only the web tier has moved to jakarta.*:
+          - common/api (AbstractEndpoint, StartupConfig, JerseyApplication) and common/security
+            (Keycloak SecurityUtils, CustomRolesAllowedFeature) are replaced by the jakarta
+            versions in org.endeavourhealth.messagingapi.framework / .security
+          - authentication is done by the CasdoorAuthenticatorValve installed in Tomcat
+          - DPA checks go to the vhp-datasteward API (see OrganisationCache override)
+    -->
+    <!--
+        No parent: the org.endeavourhealth:eds parent in .m2 was a hand-installed pom with no source
+        anywhere. All it provided was the discovery-versions import (below) and Java 21.
+    -->
+    <groupId>org.endeavourhealth</groupId>
+    <artifactId>vhp-messaging-api</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <packaging>war</packaging>
+
+    <properties>
+        <java.version>21</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+        <jersey3.version>3.1.10</jersey3.version>
+        <jackson2.version>2.18.1</jackson2.version>
+        <metrics4.version>4.2.28</metrics4.version>
+        <junit5.version>5.11.4</junit5.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <!--
+                The Endeavour BOM (discovery-versions) pins Jersey to 2.25.1. Jersey 2 and 3 share
+                package names, so every Jersey/HK2 artifact must be forced onto the Jakarta (3.x) line.
+            -->
+            <dependency>
+                <groupId>org.glassfish.jersey</groupId>
+                <artifactId>jersey-bom</artifactId>
+                <version>${jersey3.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.glassfish.jersey.core</groupId>
+                <artifactId>jersey-client</artifactId>
+                <version>${jersey3.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.glassfish.jersey.core</groupId>
+                <artifactId>jersey-common</artifactId>
+                <version>${jersey3.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.glassfish.jersey.core</groupId>
+                <artifactId>jersey-server</artifactId>
+                <version>${jersey3.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.glassfish.jersey.containers</groupId>
+                <artifactId>jersey-container-servlet</artifactId>
+                <version>${jersey3.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.glassfish.jersey.containers</groupId>
+                <artifactId>jersey-container-servlet-core</artifactId>
+                <version>${jersey3.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.glassfish.jersey.media</groupId>
+                <artifactId>jersey-media-json-jackson</artifactId>
+                <version>${jersey3.version}</version>
+            </dependency>
+            <!-- Jersey 3 needs a recent Jackson; the Endeavour BOM pins 2.9.8 -->
+            <dependency>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson2.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-core</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-annotation</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-jvm</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-graphite</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-healthchecks</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-json</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-servlets</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <!-- Hibernate 5.2 proxies need a javassist that can define classes on Java 17+ -->
+            <dependency>
+                <groupId>org.javassist</groupId>
+                <artifactId>javassist</artifactId>
+                <version>3.30.2-GA</version>
+            </dependency>
+            <!--
+                Endeavour library versions (source: ../endeavour/discovery-versions). Imported LAST so the
+                Jersey/Jackson BOMs and explicit entries above take precedence over its old pins.
+            -->
+            <dependency>
+                <groupId>org.endeavourhealth</groupId>
+                <artifactId>discovery-versions</artifactId>
+                <version>1.0-SNAPSHOT</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+
+        <!-- ================================================================== -->
+        <!-- Endeavour back-end libraries (unchanged, org.endeavourhealth.*)     -->
+        <!-- Web-tier and Keycloak adapter pieces are excluded: they are javax   -->
+        <!-- and Jersey 2 based, and share package names with Jersey 3.          -->
+        <!-- ================================================================== -->
+        <dependency>
+            <groupId>org.endeavourhealth</groupId>
+            <artifactId>eds-messaging-core</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <exclusions>
+                <exclusion><groupId>org.glassfish.jersey.core</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.containers</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.media</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.bundles.repackaged</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.hk2</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.hk2.external</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>javax.servlet</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-adapter-core</artifactId></exclusion>
+                <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-adapter-spi</artifactId></exclusion>
+                <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-tomcat8-adapter</artifactId></exclusion>
+                <exclusion><groupId>org.endeavourhealth.common</groupId><artifactId>api</artifactId></exclusion>
+                <!-- JAXB RI 2.3.0 (via transforms) fails on Java 11+; replaced by jaxb-impl 2.3.9 below -->
+                <exclusion><groupId>com.sun.xml.bind</groupId><artifactId>jaxb-impl</artifactId></exclusion>
+                <exclusion><groupId>com.sun.xml.bind</groupId><artifactId>jaxb-core</artifactId></exclusion>
+            </exclusions>
+        </dependency>
+
+        <dependency>
+            <groupId>org.endeavourhealth.common</groupId>
+            <artifactId>core</artifactId>
+            <exclusions>
+                <!-- config DB and Endeavour DBs are MySQL; nothing in the WAR links to the PostgreSQL driver -->
+                <exclusion><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId></exclusion>
+                <exclusion><groupId>javax.servlet</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-adapter-core</artifactId></exclusion>
+                <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-adapter-spi</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.core</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.containers</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.media</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.hk2</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.hk2.external</groupId><artifactId>*</artifactId></exclusion>
+            </exclusions>
+        </dependency>
+
+        <dependency>
+            <groupId>org.endeavourhealth.configmanager</groupId>
+            <artifactId>configmanager</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.endeavourhealth.common</groupId>
+            <artifactId>utility</artifactId>
+        </dependency>
+
+        <!--
+            Still needed on the classpath (not by our code): a few Endeavour classes
+            (QueueHelper, SubscriberApiAuditHelper, Snomed) link against javax.ws.rs types.
+            It is an API jar only and lives in the javax namespace, so it cannot clash with Jakarta.
+        -->
+        <dependency>
+            <groupId>javax.ws.rs</groupId>
+            <artifactId>javax.ws.rs-api</artifactId>
+            <version>2.1.1</version>
+        </dependency>
+
+        <!--
+            JAXB was removed from the JDK in 11; ConfigWrapper / pipeline config still use javax.xml.bind.
+            The implementation that common/transforms brings (com.sun.xml.bind jaxb-impl/jaxb-core 2.3.0) breaks on
+            Java 11+: its optimised accessors call sun.misc.Unsafe.defineClass, which is gone, so reading library
+            items (SystemHelper / QueryDocumentSerializer in OpenEnvelope) threw a NullPointerException
+            ("Failed to find or create system for service ..."). 2.3.0 is excluded above and replaced by 2.3.9,
+            the last javax-namespace release, which is self-contained (no separate jaxb-core).
+        -->
+        <dependency>
+            <groupId>javax.xml.bind</groupId>
+            <artifactId>jaxb-api</artifactId>
+            <version>2.3.1</version>
+        </dependency>
+        <dependency>
+            <groupId>com.sun.xml.bind</groupId>
+            <artifactId>jaxb-impl</artifactId>
+            <version>2.3.9</version>
+            <exclusions>
+                <!-- jakarta.xml.bind-api 2.3.x holds the javax.xml.bind packages (we use javax.xml.bind:jaxb-api 2.3.1)
+                     and would displace the 4.x jakarta.xml.bind API that Jersey 3 needs -->
+                <exclusion><groupId>jakarta.xml.bind</groupId><artifactId>jakarta.xml.bind-api</artifactId></exclusion>
+            </exclusions>
+        </dependency>
+
+        <dependency>
+            <groupId>commons-codec</groupId>
+            <artifactId>commons-codec</artifactId>
+        </dependency>
+
+        <!-- ================================================================== -->
+        <!-- Jakarta EE 10/11 web tier (Tomcat 11 provides servlet/annotations)  -->
+        <!-- ================================================================== -->
+        <dependency>
+            <groupId>jakarta.servlet</groupId>
+            <artifactId>jakarta.servlet-api</artifactId>
+            <version>6.1.0</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.annotation</groupId>
+            <artifactId>jakarta.annotation-api</artifactId>
+            <version>2.1.1</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.ws.rs</groupId>
+            <artifactId>jakarta.ws.rs-api</artifactId>
+            <version>3.1.0</version>
+        </dependency>
+
+        <!-- Jersey 3 -->
+        <dependency>
+            <groupId>org.glassfish.jersey.core</groupId>
+            <artifactId>jersey-server</artifactId>
+            <version>${jersey3.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.glassfish.jersey.core</groupId>
+            <artifactId>jersey-common</artifactId>
+            <version>${jersey3.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.glassfish.jersey.containers</groupId>
+            <artifactId>jersey-container-servlet</artifactId>
+            <version>${jersey3.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.glassfish.jersey.inject</groupId>
+            <artifactId>jersey-hk2</artifactId>
+            <version>${jersey3.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.glassfish.jersey.media</groupId>
+            <artifactId>jersey-media-json-jackson</artifactId>
+            <version>${jersey3.version}</version>
+        </dependency>
+
+        <!-- Metrics: @Timed resource metrics + container-level metrics (Jakarta variants) -->
+        <dependency>
+            <groupId>io.dropwizard.metrics</groupId>
+            <artifactId>metrics-annotation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.dropwizard.metrics</groupId>
+            <artifactId>metrics-jersey31</artifactId>
+            <version>${metrics4.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.dropwizard.metrics</groupId>
+            <artifactId>metrics-jakarta-servlet6</artifactId>
+            <version>${metrics4.version}</version>
+        </dependency>
+
+        <!-- Swagger 1.5 annotations only (no javax jaxrs integration), as used by the original endpoints -->
+        <dependency>
+            <groupId>io.swagger</groupId>
+            <artifactId>swagger-annotations</artifactId>
+        </dependency>
+
+        <!-- PostFile: S3 upload (same SDK family as the original; only the S3 module, not the full SDK) -->
+        <dependency>
+            <groupId>com.amazonaws</groupId>
+            <artifactId>aws-java-sdk-s3</artifactId>
+        </dependency>
+
+
+        <!-- Tests -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${junit5.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- deploys the real web.xml/context.xml on Tomcat 11 in Tomcat11SmokeTest -->
+        <dependency>
+            <groupId>org.apache.tomcat.embed</groupId>
+            <artifactId>tomcat-embed-core</artifactId>
+            <version>11.0.2</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>vhp-api</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+                <configuration>
+                    <release>${java.version}</release>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.0</version>
+                <configuration>
+                    <environmentVariables>
+                        <!-- keep tests away from any real config DB on the build machine
+                             (ConfigManager defaults to PostgreSQL; ours is MySQL) -->
+                        <CONFIG_JDBC_CLASS>com.mysql.cj.jdbc.Driver</CONFIG_JDBC_CLASS>
+                        <CONFIG_JDBC_URL>jdbc:mysql://127.0.0.1:1/no-config-db-in-tests</CONFIG_JDBC_URL>
+                    </environmentVariables>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-war-plugin</artifactId>
+                <version>3.4.0</version>
+            </plugin>
+        </plugins>
+    </build>
+</project>

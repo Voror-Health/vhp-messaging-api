@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="https://jakarta.ee/xml/ns/jakartaee https://jakarta.ee/xml/ns/jakartaee/web-app_6_0.xsd"
+         version="6.0">
+
+    <servlet>
+        <servlet-name>Endeavour Data Service</servlet-name>
+        <servlet-class>org.glassfish.jersey.servlet.ServletContainer</servlet-class>
+
+        <!-- specify the Application class so we can load our MetricsRegistry; it also registers the
+             endpoint package, Jackson and @RolesAllowed support (previously listed here as init-params) -->
+        <init-param>
+            <param-name>jakarta.ws.rs.Application</param-name>
+            <param-value>org.endeavourhealth.messagingapi.framework.JerseyApplication</param-value>
+        </init-param>
+
+        <load-on-startup>1</load-on-startup>
+
+        <!-- container multipart parsing for /PostFile (replaces commons-fileupload).
+             Parts over 10KB are spooled to the context temp dir; no size limit, as before. -->
+        <multipart-config>
+            <max-file-size>-1</max-file-size>
+            <max-request-size>-1</max-request-size>
+            <file-size-threshold>10240</file-size-threshold>
+        </multipart-config>
+    </servlet>
+
+    <servlet-mapping>
+        <servlet-name>Endeavour Data Service</servlet-name>
+        <url-pattern>/api/*</url-pattern>
+        <url-pattern>/machine-api/*</url-pattern>
+    </servlet-mapping>
+
+    <!--
+        Application id used to look up config (ConfigManager and the Casdoor valve both read
+        SELECT ... FROM config WHERE app_id = 'messaging-api', falling back to 'global').
+        Rows used: auth (Casdoor, read by the valve), datasteward (DPA checks), aws, Flag:*,
+        SubscriberAPICompassDatabases, plus the usual Endeavour database rows.
+    -->
+    <context-param>
+        <param-name>app_id</param-name>
+        <param-value>messaging-api</param-value>
+    </context-param>
+
+    <!--
+        Casdoor authentication: CasdoorAuthenticatorValve (META-INF/context.xml) replaces the Keycloak
+        valve and the security-constraint/login-config that used to be here. It requires a valid
+        Casdoor bearer token on /api/* and /machine-api/*, and one of required_roles below on every
+        such request (previously the eds_service auth-constraint). /api/subscriber/* additionally
+        needs dev_test_api (enforced by the valve).
+    -->
+    <context-param>
+        <param-name>protected_paths</param-name>
+        <param-value>/api/,/machine-api/</param-value>
+    </context-param>
+    <context-param>
+        <param-name>required_roles</param-name>
+        <param-value>vhp_service</param-value>
+    </context-param>
+
+    <!--register our Startup class as a servlet listener so we can perform one-time setup-->
+    <listener>
+        <listener-class>org.endeavourhealth.messagingapi.framework.StartupConfig</listener-class>
+    </listener>
+
+    <!--listener to capture global endpoint metrics-->
+    <listener>
+        <listener-class>org.endeavourhealth.messagingapi.framework.MetricsContextListener</listener-class>
+    </listener>
+
+    <!-- all roles in the system MUST be specified here (role names as defined in Casdoor) -->
+    <security-role>
+        <role-name>vhp_service</role-name>
+    </security-role>
+    <security-role>
+        <role-name>dev_test_api</role-name>
+    </security-role>
+    <security-role>
+        <role-name>vhp_messaging_get</role-name>
+    </security-role>
+    <security-role>
+        <role-name>vhp_messaging_post</role-name>
+    </security-role>
+    <security-role>
+        <role-name>dds_messaging_post_file</role-name>
+    </security-role>
+
+    <filter>
+        <filter-name>httpHeaderSecurity</filter-name>
+        <filter-class>
+            org.apache.catalina.filters.HttpHeaderSecurityFilter
+        </filter-class>
+        <async-supported>true</async-supported>
+        <init-param>
+            <param-name>hstsEnabled</param-name>
+            <param-value>true</param-value>
+        </init-param>
+        <init-param>
+            <param-name>hstsMaxAgeSeconds</param-name>
+            <param-value>31536000</param-value>
+        </init-param>
+    </filter>
+    <filter-mapping>
+        <filter-name>httpHeaderSecurity</filter-name>
+        <url-pattern>/*</url-pattern>
+        <dispatcher>REQUEST</dispatcher>
+    </filter-mapping>
+
+</web-app>
